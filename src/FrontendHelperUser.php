@@ -69,7 +69,7 @@ class FrontendHelperUser extends BackendUser
 		}
 
 		$always = array('alexf');
-		$depends = array();
+		$depends = array('elements');
 
 		if (!empty($GLOBALS['TL_PERMISSIONS']) && is_array($GLOBALS['TL_PERMISSIONS'])) {
 			$depends = array_merge($depends, $GLOBALS['TL_PERMISSIONS']);

@@ -707,19 +707,10 @@ class FrontendHooks
 				}
 			}
 
-			// Compatibility for ce-access extension
-			$editAllowed = true;
-			if (
-				class_exists('CeAccess')
-				&& !FrontendHelperUser::getInstance()->isAdmin
-				&& !in_array($row->type, (array)FrontendHelperUser::getInstance()->elements)
-			) {
-				$editAllowed = false;
-			}
-
 			System::loadLanguageFile('tl_content');
 
-			if ($editAllowed) {
+			$user = FrontendHelperUser::getInstance();
+			if ($user->isAdmin || in_array($row->type, (array) $user->elements, true)) {
 				$data['links']['edit'] = array(
 					'url' => static::getBackendURL($do, 'tl_content', $row->id, 'edit', ['popup' => 1]),
 					'label' => sprintf(is_array($GLOBALS['TL_LANG']['tl_content']['edit']) ? $GLOBALS['TL_LANG']['tl_content']['edit'][1] : $GLOBALS['TL_LANG']['tl_content']['edit'], $row->id . ' (' . ($GLOBALS['TL_LANG']['CTE'][$row->type][0] ?? $row->type) . ')'),
