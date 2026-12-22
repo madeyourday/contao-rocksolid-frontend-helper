@@ -3,7 +3,20 @@
 	if (window.parent && window.parent.rsfhCloseLightbox) {
 		window.parent.rsfhCloseLightbox();
 	}
-	else if (document.location.search.substr(0, 10) === '?referrer=') {
-		(window.parent || window).document.location.href = decodeURIComponent(document.location.search.substr(10));
+	else {
+		var referrer = new URLSearchParams(window.location.search).get('referrer');
+
+		if (referrer) {
+			try {
+				var target = new URL(referrer, window.location.origin);
+			}
+			catch (error) {
+				// Ignore malformed URLs.
+			}
+
+			if (target && target.origin === window.location.origin && target.protocol === window.location.protocol) {
+				window.parent.location.href = target.href;
+			}
+		}
 	}
 </script>
