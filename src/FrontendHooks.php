@@ -242,7 +242,8 @@ class FrontendHooks
 	public function outputFrontendTemplateHook($content, $template)
 	{
 		if (
-			!($permissions = static::checkLogin())
+			!isset($GLOBALS['objPage'])
+			|| !($permissions = static::checkLogin())
 			|| !$template
 			|| (substr($template, 0, 3) !== 'fe_' && !str_contains($template, '/'))
 		) {
