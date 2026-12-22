@@ -13,6 +13,7 @@ use Contao\Controller;
 use Contao\CoreBundle\Exception\RedirectResponseException;
 use Contao\CoreBundle\Framework\FrameworkAwareInterface;
 use Contao\CoreBundle\Framework\FrameworkAwareTrait;
+use Contao\CoreBundle\Security\ContaoCorePermissions;
 use Contao\DataContainer;
 use Contao\Input;
 use Contao\System;
@@ -21,8 +22,10 @@ use MadeYourDay\RockSolidFrontendHelper\ElementBuilder;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 
 /**
  * RockSolid Frontend Helper JSON API
@@ -33,14 +36,11 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 {
 	use FrameworkAwareTrait;
 
-	/**
-	 * @param Request        $request
-	 * @param ElementBuilder $elementBuilder
-	 *
-	 * @return Response
-	 */
-	public function elementsAction(Request $request, ElementBuilder $elementBuilder)
-	{
+	public function elementsAction(
+		Request $request,
+		ElementBuilder $elementBuilder,
+		AuthorizationCheckerInterface $authorizationChecker
+	): Response {
 		if (!is_string($request->query->get('table'))) {
 			throw new NotFoundHttpException();
 		}
@@ -55,22 +55,18 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 		return $this->json(
 			array_filter(
 				$elementBuilder->getElements($request->query->get('table')),
-				function($element) {
-					return !empty($element['insert']);
-				}
+				fn ($element, $type) => $this->canInsertElement($authorizationChecker, $type, $element),
+				ARRAY_FILTER_USE_BOTH
 			)
 		);
 	}
 
-	/**
-	 * @param  Request        $request
-	 * @param  ElementBuilder $elementBuilder
-	 * @param  Connection     $connection
-	 *
-	 * @return Response
-	 */
-	public function insertAction(Request $request, ElementBuilder $elementBuilder, Connection $connection)
-	{
+	public function insertAction(
+		Request $request,
+		ElementBuilder $elementBuilder,
+		Connection $connection,
+		AuthorizationCheckerInterface $authorizationChecker
+	): Response {
 		$this->framework->initialize();
 
 		$table = $request->request->get('table');
@@ -90,6 +86,16 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 		}
 
 		[$ptable, $parentId] = $this->parseParent($request);
+
+		if ($act === 'create') {
+			$type = $request->request->get('type');
+			$elements = $elementBuilder->getElements($table);
+
+			if (!is_string($type) || !$this->canInsertElement($authorizationChecker, $type, $elements[$type] ?? [])) {
+				throw new AccessDeniedHttpException();
+			}
+		}
+
 		$previousId = null;
 
 		if ($request->request->get('position') === 'before') {
@@ -123,7 +129,7 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 			if (!$id) {
 				throw new \RuntimeException('Unable to create element.');
 			}
-			$this->updateDefaultValues($elementBuilder, $connection, $id, $table, $request->request->get('type'));
+			$this->updateDefaultValues($elementBuilder, $connection, $id, $table, $type);
 			$result['table'] = $table;
 			$result['id'] = $id;
 		}
@@ -178,6 +184,11 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 		}
 
 		return $this->json(['success' => true]);
+	}
+
+	private function canInsertElement(AuthorizationCheckerInterface $authorizationChecker, string $type, array $element): bool
+	{
+		return !empty($element['insert']) && $authorizationChecker->isGranted(ContaoCorePermissions::USER_CAN_ACCESS_ELEMENT_TYPE, $type);
 	}
 
 	/**
@@ -309,10 +320,8 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 	{
 		$values = $elementBuilder->getDefaultValues($table, $type);
 
-		$values = array_merge([
-			'type' => $type,
-			'tstamp' => time(),
-		], $values);
+		$values['type'] = $type;
+		$values['tstamp'] ??= time();
 
 		$connection->update($table, $values, ['id' => $id]);
 	}
