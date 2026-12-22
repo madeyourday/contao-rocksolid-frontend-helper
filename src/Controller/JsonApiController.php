@@ -21,6 +21,7 @@ use MadeYourDay\RockSolidFrontendHelper\ElementBuilder;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
@@ -74,9 +75,8 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 
 		$table = $request->request->get('table');
 		$act = $request->request->get('act');
-		$parent = explode(':', $request->request->get('parent'));
 
-		if (!is_string($table) || !is_string($act) || !is_array($parent)) {
+		if (!is_string($table) || !is_string($act)) {
 			throw new \InvalidArgumentException();
 		}
 
@@ -89,6 +89,7 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 			throw new \InvalidArgumentException('Unknown act "'.$act.'"');
 		}
 
+		[$ptable, $parentId] = $this->parseParent($request);
 		$previousId = null;
 
 		if ($request->request->get('position') === 'before') {
@@ -113,12 +114,12 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 			;
 		}
 
-		$this->mockInsertGetParameters($request, $previousId);
+		$this->mockInsertGetParameters($request, $ptable, $parentId, $previousId);
 		$result = ['success' => true];
 
 		// Create a new element at the specified position
 		if ($act === 'create') {
-			$id = $this->callDcaMethod($act, $table, $parent[0]);
+			$id = $this->callDcaMethod($act, $table, $ptable);
 			if (!$id) {
 				throw new \RuntimeException('Unable to create element.');
 			}
@@ -129,7 +130,7 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 		// Move all passed elements to the new position
 		else {
 			foreach (array_reverse(explode(',', $request->request->get('ids'))) as $id) {
-				$this->callDcaMethod($act, $table, $parent[0], $id);
+				$this->callDcaMethod($act, $table, $ptable, $id);
 			}
 		}
 
@@ -146,10 +147,9 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 		$this->framework->initialize();
 
 		$table = $request->request->get('table');
-		$parent = explode(':', $request->request->get('parent'));
 		$ids = array_values(array_map('intval', $request->request->all('ids')));
 
-		if (!is_string($table) || !$ids || !is_array($parent)) {
+		if (!is_string($table) || !$ids) {
 			throw new \InvalidArgumentException();
 		}
 
@@ -158,13 +158,14 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 			throw new NotFoundHttpException();
 		}
 
+		[$ptable] = $this->parseParent($request);
 		$input = $this->framework->getAdapter(Input::class);
 		$params = [
 			'act' => 'delete',
 			'rt' => $request->request->get('REQUEST_TOKEN'),
 		];
 
-		if (substr($request->request->get('parent'), 0, 11) === 'tl_article:') {
+		if ($ptable === 'tl_article') {
 			$params['do'] = 'article';
 		}
 
@@ -173,19 +174,52 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 		}
 
 		foreach ($ids as $id) {
-			$this->callDcaMethod('delete', $table, $parent[0], $id);
+			$this->callDcaMethod('delete', $table, $ptable, $id);
 		}
 
 		return $this->json(['success' => true]);
 	}
 
 	/**
+	 * @return array{string, int}
+	 */
+	private function parseParent(Request $request): array
+	{
+		$parent = explode(':', (string) $request->request->get('parent'), 2);
+
+		if (!isset($parent[1]) || !ctype_digit($parent[1])) {
+			throw new BadRequestHttpException();
+		}
+
+		[$ptable, $parentId] = $parent;
+
+		// Follow Contao's DynamicPtableListener, but the helper has no current backend module.
+		foreach (array_merge(...array_values($GLOBALS['BE_MOD'] ?? [])) as $module) {
+			if (!is_array($module['tables'] ?? null) || !in_array($ptable, $module['tables'], true)) {
+				continue;
+			}
+
+			$this->framework->getAdapter(Controller::class)->loadDataContainer($ptable);
+
+			if (in_array('tl_content', $GLOBALS['TL_DCA'][$ptable]['config']['ctable'] ?? [], true)) {
+				return [$ptable, (int) $parentId];
+			}
+
+			break;
+		}
+
+		throw new BadRequestHttpException();
+	}
+
+	/**
 	 * Mock get parameters for the data container
 	 *
 	 * @param Request  $request
+	 * @param string   $ptable
+	 * @param int      $parentId
 	 * @param int|null $previousId
 	 */
-	private function mockInsertGetParameters(Request $request, $previousId)
+	private function mockInsertGetParameters(Request $request, $ptable, $parentId, $previousId)
 	{
 		$params = [
 			'act' => $request->request->get('act'),
@@ -194,7 +228,7 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 			'mode' => '1',
 		];
 
-		if (substr($request->request->get('parent'), 0, 11) === 'tl_article:') {
+		if ($ptable === 'tl_article') {
 			$params['do'] = 'article';
 		}
 
@@ -203,7 +237,7 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 				$params['pid'] = (string) $previousId;
 			}
 			else {
-				$params['pid'] = (string) explode(':', $request->request->get('parent'))[1];
+				$params['pid'] = (string) $parentId;
 				$params['mode'] = '2';
 			}
 		}
@@ -215,7 +249,7 @@ class JsonApiController extends AbstractController implements FrameworkAwareInte
 		}
 
 		if (!defined('CURRENT_ID')) {
-			define('CURRENT_ID', (string) explode(':', $request->request->get('parent'))[1]);
+			define('CURRENT_ID', (string) $parentId);
 		}
 	}
 
